@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://yjack-coder.github.io/sitemap.xml
