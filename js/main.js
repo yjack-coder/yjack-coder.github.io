@@ -185,20 +185,113 @@
   arrange(false);
 
   /* ---------- music player: waveform from the real audio ---------- */
-  var au = $("audio"), pl = $("player"), pb = $("pbtn"), seek = $("pseek"), cur = $("pcur"), pr = $("playedrect");
-  var DUR = 94.26;
+  var musicView = $("music"), au = $("audio"), pl = $("player"), pb = $("pbtn");
+  var seek = $("pseek"), cur = $("pcur"), durEl = $("pdur"), pr = $("playedrect");
+  var ptrack = $("ptrack"), playhead = $("playhead"), hoverhead = $("hoverhead"), hovertip = $("hovertip");
+  var pback = $("pback"), pfwd = $("pfwd"), pmute = $("pmute"), pvol = $("pvol"), pvolWrap = $("pvol-wrap");
+  var stateTxt = $("m-state-txt"), artClock = $("art-clock");
+  var DUR = 94.26, pRaf = null, lastVol = 1;
+  function getDur() { return isFinite(au.duration) && au.duration > 0 ? au.duration : DUR; }
   function mmss(s) { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2); }
   function paintP() {
-    var t = au.currentTime || 0;
-    pr.setAttribute("width", (700 * t / DUR).toFixed(1));
-    seek.value = t; cur.textContent = mmss(t);
+    var d = getDur(), t = Math.min(d, Math.max(0, au.currentTime || 0)), ratio = d ? t / d : 0;
+    pr.setAttribute("width", (700 * ratio).toFixed(2));
+    if (playhead) playhead.style.left = (ratio * 100).toFixed(3) + "%";
+    pl.classList.toggle("has-progress", t > 0.05);
+    seek.max = d.toFixed(2);
+    seek.value = t;
+    var curStr = mmss(t), durStr = mmss(d);
+    cur.textContent = curStr;
+    if (durEl) durEl.textContent = durStr;
+    if (artClock) artClock.textContent = curStr + " / " + durStr;
   }
-  pb.addEventListener("click", function () { if (au.paused) au.play(); else au.pause(); });
-  au.addEventListener("play", function () { pl.classList.add("playing"); pb.setAttribute("aria-label", "Pause"); });
-  au.addEventListener("pause", function () { pl.classList.remove("playing"); pb.setAttribute("aria-label", "Play Full Tank, Spare Key"); });
+  function tickP() {
+    paintP();
+    if (!au.paused && !au.ended) pRaf = requestAnimationFrame(tickP); else pRaf = null;
+  }
+  function setPlayingUI(on) {
+    pl.classList.toggle("playing", on);
+    if (musicView) musicView.classList.toggle("is-playing", on);
+    pb.setAttribute("aria-label", on ? "Pause Full Tank, Spare Key" : "Play Full Tank, Spare Key");
+    if (stateTxt) stateTxt.textContent = on ? "Playing" : (au.currentTime > 0.05 ? "Paused" : "Ready");
+  }
+  function togglePlay() { if (au.paused) au.play(); else au.pause(); }
+  function jumpBy(delta) {
+    var d = getDur();
+    au.currentTime = Math.min(d, Math.max(0, (au.currentTime || 0) + delta));
+    paintP();
+    if (au.paused && stateTxt) stateTxt.textContent = au.currentTime > 0.05 ? "Paused" : "Ready";
+  }
+  function paintVol() {
+    var muted = au.muted || au.volume <= 0.001;
+    var v = muted ? 0 : au.volume;
+    var pct = Math.round(v * 100);
+    if (pvol) {
+      pvol.value = v.toFixed(2);
+      pvol.style.setProperty("--vol", pct + "%");
+      pvol.setAttribute("aria-valuetext", pct + "%");
+    }
+    if (pvolWrap) {
+      pvolWrap.classList.toggle("is-muted", muted);
+      pvolWrap.classList.toggle("is-low", !muted && v <= 0.5);
+    }
+    if (pmute) {
+      pmute.setAttribute("aria-pressed", muted ? "true" : "false");
+      pmute.setAttribute("aria-label", muted ? "Unmute" : "Mute");
+    }
+  }
+  function toggleMute() {
+    if (au.muted || au.volume <= 0.001) {
+      au.muted = false;
+      au.volume = lastVol > 0.05 ? lastVol : 0.7;
+    } else {
+      lastVol = au.volume;
+      au.muted = true;
+    }
+    paintVol();
+  }
+  pb.addEventListener("click", togglePlay);
+  if (pback) pback.addEventListener("click", function () { jumpBy(-10); });
+  if (pfwd) pfwd.addEventListener("click", function () { jumpBy(10); });
+  if (pmute) pmute.addEventListener("click", toggleMute);
+  if (pvol) {
+    pvol.addEventListener("input", function () {
+      var v = Math.min(1, Math.max(0, +pvol.value));
+      au.volume = v;
+      if (v <= 0.001) { au.muted = true; } else { au.muted = false; lastVol = v; }
+      paintVol();
+    });
+  }
+  au.addEventListener("loadedmetadata", paintP);
+  au.addEventListener("play", function () { setPlayingUI(true); if (!pRaf) pRaf = requestAnimationFrame(tickP); });
+  au.addEventListener("pause", function () { setPlayingUI(false); if (pRaf) { cancelAnimationFrame(pRaf); pRaf = null; } paintP(); });
   au.addEventListener("timeupdate", paintP);
-  au.addEventListener("ended", function () { au.currentTime = 0; paintP(); });
-  seek.addEventListener("input", function () { au.currentTime = +seek.value; paintP(); });
+  au.addEventListener("ended", function () { au.currentTime = 0; setPlayingUI(false); paintP(); });
+  seek.addEventListener("input", function () { au.currentTime = +seek.value; paintP(); if (au.paused && stateTxt) stateTxt.textContent = au.currentTime > 0.05 ? "Paused" : "Ready"; });
+  if (ptrack && hoverhead && hovertip) {
+    ptrack.addEventListener("pointermove", function (e) {
+      var rect = ptrack.getBoundingClientRect();
+      if (!rect.width) return;
+      var r = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      var pct = (r * 100).toFixed(2) + "%";
+      hoverhead.style.left = pct;
+      hovertip.style.left = Math.min(96, Math.max(4, r * 100)).toFixed(2) + "%";
+      hovertip.textContent = mmss(r * getDur());
+      ptrack.classList.add("hovering");
+    });
+    ptrack.addEventListener("pointerleave", function () { ptrack.classList.remove("hovering"); });
+  }
+  document.addEventListener("keydown", function (e) {
+    if (current !== "music" || e.metaKey || e.ctrlKey || e.altKey) return;
+    var tag = e.target && e.target.tagName;
+    if (tag === "TEXTAREA" || tag === "SELECT") return;
+    if (e.code === "Space" && tag !== "BUTTON" && tag !== "A") { e.preventDefault(); togglePlay(); }
+    else if (e.key === "ArrowLeft" && e.target !== seek && e.target !== pvol) { e.preventDefault(); jumpBy(-5); }
+    else if (e.key === "ArrowRight" && e.target !== seek && e.target !== pvol) { e.preventDefault(); jumpBy(5); }
+    else if ((e.key === "m" || e.key === "M") && tag !== "INPUT") { e.preventDefault(); toggleMute(); }
+  });
+  paintP();
+  paintVol();
 
   if ("scrollRestoration" in history) history.scrollRestoration = "manual";
   selectChap(0);
